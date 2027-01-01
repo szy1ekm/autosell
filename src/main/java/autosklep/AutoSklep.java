@@ -9,6 +9,7 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
@@ -29,11 +30,13 @@ public class AutoSklep implements ClientModInitializer {
     private static final List<Item> ORES = List.of(Items.RAW_GOLD, Items.RAW_IRON, Items.DIAMOND,
             Items.LAPIS_LAZULI, Items.REDSTONE, Items.COAL, Items.RAW_COPPER);
  
-    private enum State { IDLE, SHOP, SELL, TRASH }
+    private enum State { IDLE, STOPPED, SHOP, SELL, TRASH }
  
     private State state = State.IDLE;
     private boolean enabled;
     private boolean useTrash = true;
+    private String resumeCommand = "";
+    private final Path commandFile = FabricLoader.getInstance().getConfigDir().resolve("autosklep-komenda.txt");
     private int wait, age;
     private final Set<Item> soldTried = new HashSet<>();
     private final Set<String> keep = new HashSet<>();
@@ -41,6 +44,11 @@ public class AutoSklep implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         loadKeep();
+        try {
+            if (Files.exists(commandFile)) resumeCommand = Files.readString(commandFile).trim();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
         KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "AutoSklep ON/OFF", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "AutoSklep"));
         KeyBinding menu = KeyBindingHelper.registerKeyBinding(new KeyBinding(
@@ -69,8 +77,14 @@ public class AutoSklep implements ClientModInitializer {
         if (state == State.IDLE) {
             if (mc.currentScreen == null && isFull(mc)) {
                 soldTried.clear();
-                command(mc, "sklep", State.SHOP);
+                send(mc, "#stop");
+                state = State.STOPPED;
+                wait = 20;
             }
+            return;
+        }
+        if (state == State.STOPPED) {
+            if (mc.currentScreen == null) command(mc, "sklep", State.SHOP);
             return;
         }
         if (++age > TIMEOUT) { stop(mc, "brak oczekiwanego okna, wyłączam"); return; }
@@ -148,7 +162,17 @@ public class AutoSklep implements ClientModInitializer {
     private void finish(MinecraftClient mc) {
         state = State.IDLE;
         wait = 40;
-        if (isFull(mc)) stop(mc, "eq nadal pełne, wyłączam");
+        if (isFull(mc)) {
+            stop(mc, "eq nadal pełne, wyłączam");
+        } else if (!resumeCommand.isBlank()) {
+            send(mc, resumeCommand);
+        }
+    }
+ 
+    // "/..." idzie jako komenda, reszta (np. "#mine diamond_ore") jako wiadomość na czat
+    private void send(MinecraftClient mc, String text) {
+        if (text.startsWith("/")) mc.player.networkHandler.sendChatCommand(text.substring(1));
+        else mc.player.networkHandler.sendChatMessage(text);
     }
  
     private void stop(MinecraftClient mc, String why) {
@@ -184,6 +208,18 @@ public class AutoSklep implements ClientModInitializer {
         @Override
         protected void init() {
             int x = width / 2 - 80, y = height / 2 - 30;
+            TextFieldWidget field = new TextFieldWidget(textRenderer, x, y + 64, 160, 20, Text.literal("Komenda"));
+            field.setMaxLength(200);
+            field.setText(resumeCommand);
+            field.setChangedListener(value -> {
+                resumeCommand = value.trim();
+                try {
+                    Files.writeString(commandFile, resumeCommand);
+                } catch (IOException e) {
+                    say(client, "nie udało się zapisać komendy");
+                }
+            });
+            addDrawableChild(field);
             addDrawableChild(ButtonWidget.builder(label("Auto sprzedaż", enabled), b -> {
                 enabled = !enabled;
                 state = State.IDLE;
@@ -194,7 +230,7 @@ public class AutoSklep implements ClientModInitializer {
                 b.setMessage(label("Wyrzucanie do kosza", useTrash));
             }).dimensions(x, y + 26, 160, 20).build());
             addDrawableChild(ButtonWidget.builder(Text.literal("Zamknij"), b -> close())
-                    .dimensions(x, y + 52, 160, 20).build());
+                    .dimensions(x, y + 98, 160, 20).build());
         }
  
         private Text label(String name, boolean on) {
@@ -204,7 +240,7 @@ public class AutoSklep implements ClientModInitializer {
         @Override
         public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
             int cx = width / 2, cy = height / 2;
-            context.fill(cx - 95, cy - 60, cx + 95, cy + 52, 0xE0402030);
+            context.fill(cx - 95, cy - 60, cx + 95, cy + 95, 0xE0402030);
             context.fill(cx - 95, cy - 60, cx + 95, cy - 58, 0xFFFF9EC4);
         }
  
@@ -212,6 +248,7 @@ public class AutoSklep implements ClientModInitializer {
         public void render(DrawContext context, int mouseX, int mouseY, float delta) {
             super.render(context, mouseX, mouseY, delta);
             context.drawCenteredTextWithShadow(textRenderer, title, width / 2, height / 2 - 49, 0xFFC0D8);
+            context.drawCenteredTextWithShadow(textRenderer, "Komenda po sprzedaży:", width / 2, height / 2 + 22, 0xFFFFFF);
         }
  
         @Override
