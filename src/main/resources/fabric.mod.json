@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "autosklep",
+  "version": "1.0.0",
+  "name": "AutoSklep",
+  "environment": "client",
+  "entrypoints": { "client": ["autosklep.AutoSklep"] },
+  "depends": { "minecraft": "1.21.4", "fabric-api": "*" }
+}
