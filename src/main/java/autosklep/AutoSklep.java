@@ -35,7 +35,7 @@ public class AutoSklep implements ClientModInitializer {
             Items.COBBLED_DEEPSLATE, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.TUFF,
             Items.DIRT, Items.GRAVEL);
  
-    private enum State { IDLE, STOPPED, SHOP, SELL, TRASH }
+    private enum State { IDLE, STOPPED, SHOP, SELL, SOLD, TRASH }
  
     private State state = State.IDLE;
     private boolean enabled;
@@ -92,6 +92,10 @@ public class AutoSklep implements ClientModInitializer {
             if (mc.currentScreen == null) command(mc, "sklep", State.SHOP);
             return;
         }
+        if (state == State.SOLD) {
+            if (mc.currentScreen == null) command(mc, "kosz", State.TRASH);
+            return;
+        }
         if (++age > TIMEOUT) { retry(mc, "brak oczekiwanego okna"); return; }
         if (!(mc.currentScreen instanceof HandledScreen<?> screen)) return;
         String title = screen.getTitle().getString().toLowerCase(Locale.ROOT);
@@ -121,8 +125,9 @@ public class AutoSklep implements ClientModInitializer {
             }
             mc.player.closeHandledScreen();
             if (useTrash && hasTrash(mc)) {
-                command(mc, "kosz", State.TRASH);
-                wait = 100; // 5 s zanim zacznie wrzucać do kosza
+                state = State.SOLD;
+                age = 0;
+                wait = 100; // 5 s po sprzedaży, dopiero potem /kosz
             } else {
                 finish(mc);
             }
