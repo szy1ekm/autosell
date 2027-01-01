@@ -38,7 +38,7 @@ public class AutoSklep implements ClientModInitializer {
     private String resumeCommand = "";
     private final Path commandFile = FabricLoader.getInstance().getConfigDir().resolve("autosklep-komenda.txt");
     private int wait, age;
-    private final Set<Item> soldTried = new HashSet<>();
+    private final Map<Item, Integer> lastCount = new HashMap<>(); // ile było przed ostatnim PPM
     private final Set<String> keep = new HashSet<>();
  
     @Override
@@ -76,7 +76,7 @@ public class AutoSklep implements ClientModInitializer {
         if (wait > 0) { wait--; return; }
         if (state == State.IDLE) {
             if (mc.currentScreen == null && isFull(mc)) {
-                soldTried.clear();
+                lastCount.clear();
                 send(mc, "#stop");
                 state = State.STOPPED;
                 wait = 20;
@@ -104,9 +104,12 @@ public class AutoSklep implements ClientModInitializer {
             for (Slot s : screen.getScreenHandler().slots) {
                 Item item = s.getStack().getItem();
                 if (s.inventory != mc.player.getInventory() && ORES.contains(item)
-                        && !soldTried.contains(item) && mc.player.getInventory().count(item) > 0) {
-                    soldTried.add(item);
+                        && mc.player.getInventory().count(item) > 0
+                        // klikaj dalej tylko, gdy poprzedni PPM coś sprzedał
+                        && mc.player.getInventory().count(item) < lastCount.getOrDefault(item, Integer.MAX_VALUE)) {
+                    lastCount.put(item, mc.player.getInventory().count(item));
                     click(mc, s, 1, SlotActionType.PICKUP); // tylko PPM = sprzedaż
+                    wait = 12;
                     age = 0;
                     return;
                 }
