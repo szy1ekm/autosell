@@ -108,7 +108,7 @@ public class AutoSklep implements ClientModInitializer {
                         // klikaj dalej tylko, gdy poprzedni PPM coś sprzedał
                         && mc.player.getInventory().count(item) < lastCount.getOrDefault(item, Integer.MAX_VALUE)) {
                     lastCount.put(item, mc.player.getInventory().count(item));
-                    click(mc, s, 1, SlotActionType.PICKUP); // tylko PPM = sprzedaż
+                    click(mc, s, 1, SlotActionType.QUICK_MOVE); // shift + PPM = sprzedaż
                     wait = 12;
                     age = 0;
                     return;
