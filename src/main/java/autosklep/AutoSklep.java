@@ -1,11 +1,14 @@
 package autosklep;
-
+ 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.block.ShulkerBoxBlock;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.screen.ingame.HandledScreen;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
@@ -16,29 +19,32 @@ import net.minecraft.screen.slot.Slot;
 import net.minecraft.screen.slot.SlotActionType;
 import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
-
+ 
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
-
+ 
 public class AutoSklep implements ClientModInitializer {
     private static final int DELAY = 8, TIMEOUT = 100;
     private static final List<Item> ORES = List.of(Items.RAW_GOLD, Items.RAW_IRON, Items.DIAMOND,
             Items.LAPIS_LAZULI, Items.REDSTONE, Items.COAL, Items.RAW_COPPER);
-
+ 
     private enum State { IDLE, SHOP, SELL, TRASH }
-
+ 
     private State state = State.IDLE;
     private boolean enabled;
+    private boolean useTrash = true;
     private int wait, age;
     private final Set<Item> soldTried = new HashSet<>();
     private final Set<String> keep = new HashSet<>();
-
+ 
     @Override
     public void onInitializeClient() {
         loadKeep();
         KeyBinding key = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "AutoSklep ON/OFF", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_K, "AutoSklep"));
+        KeyBinding menu = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "MEDUZA sell menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_P, "AutoSklep"));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             if (mc.player == null) { enabled = false; state = State.IDLE; return; }
             while (key.wasPressed()) {
@@ -47,10 +53,17 @@ public class AutoSklep implements ClientModInitializer {
                 wait = 0;
                 say(mc, enabled ? "włączony" : "wyłączony");
             }
+            while (menu.wasPressed()) {
+                if (mc.currentScreen == null) {
+                    state = State.IDLE;
+                    wait = 0;
+                    mc.setScreen(new Menu());
+                }
+            }
             if (enabled) tick(mc);
         });
     }
-
+ 
     private void tick(MinecraftClient mc) {
         if (wait > 0) { wait--; return; }
         if (state == State.IDLE) {
@@ -63,7 +76,7 @@ public class AutoSklep implements ClientModInitializer {
         if (++age > TIMEOUT) { stop(mc, "brak oczekiwanego okna, wyłączam"); return; }
         if (!(mc.currentScreen instanceof HandledScreen<?> screen)) return;
         String title = screen.getTitle().getString().toLowerCase(Locale.ROOT);
-
+ 
         if (state == State.SHOP && title.contains("sklepy")) {
             for (Slot s : screen.getScreenHandler().slots) {
                 if (s.inventory != mc.player.getInventory() && s.getStack().isOf(Items.GOLD_INGOT)) {
@@ -85,7 +98,7 @@ public class AutoSklep implements ClientModInitializer {
                 }
             }
             mc.player.closeHandledScreen();
-            if (mc.player.getInventory().main.subList(9, 36).stream().anyMatch(this::isTrash)) {
+            if (mc.player.getInventory().main.subList(9, 36).stream().anyMatch(this::isTrash) && useTrash) {
                 command(mc, "kosz", State.TRASH);
             } else {
                 finish(mc);
@@ -105,7 +118,7 @@ public class AutoSklep implements ClientModInitializer {
             finish(mc);
         }
     }
-
+ 
     private boolean isTrash(ItemStack s) {
         if (s.isEmpty() || ORES.contains(s.getItem())) return false;
         if (s.isDamageable() || s.hasEnchantments()) return false; // narzędzia, broń, zbroja
@@ -115,39 +128,39 @@ public class AutoSklep implements ClientModInitializer {
         if (s.getItem() instanceof BlockItem b && b.getBlock() instanceof ShulkerBoxBlock) return false;
         return !keep.contains(Registries.ITEM.getId(s.getItem()).toString());
     }
-
+ 
     private boolean isFull(MinecraftClient mc) {
         return mc.player.getInventory().main.stream().noneMatch(ItemStack::isEmpty);
     }
-
+ 
     private void command(MinecraftClient mc, String cmd, State next) {
         mc.player.networkHandler.sendChatCommand(cmd);
         state = next;
         age = 0;
         wait = DELAY;
     }
-
+ 
     private void click(MinecraftClient mc, Slot s, int button, SlotActionType type) {
         mc.interactionManager.clickSlot(mc.player.currentScreenHandler.syncId, s.id, button, type, mc.player);
         wait = DELAY;
     }
-
+ 
     private void finish(MinecraftClient mc) {
         state = State.IDLE;
         wait = 40;
         if (isFull(mc)) stop(mc, "eq nadal pełne, wyłączam");
     }
-
+ 
     private void stop(MinecraftClient mc, String why) {
         enabled = false;
         state = State.IDLE;
         say(mc, why);
     }
-
+ 
     private void say(MinecraftClient mc, String msg) {
         mc.player.sendMessage(Text.literal("[AutoSklep] " + msg), false);
     }
-
+ 
     private void loadKeep() {
         Path file = FabricLoader.getInstance().getConfigDir().resolve("autosklep-zostaw.txt");
         try {
@@ -162,4 +175,49 @@ public class AutoSklep implements ClientModInitializer {
             throw new RuntimeException(e);
         }
     }
+ 
+    private class Menu extends Screen {
+        Menu() {
+            super(Text.literal("MEDUZA sell"));
+        }
+ 
+        @Override
+        protected void init() {
+            int x = width / 2 - 80, y = height / 2 - 30;
+            addDrawableChild(ButtonWidget.builder(label("Auto sprzedaż", enabled), b -> {
+                enabled = !enabled;
+                state = State.IDLE;
+                b.setMessage(label("Auto sprzedaż", enabled));
+            }).dimensions(x, y, 160, 20).build());
+            addDrawableChild(ButtonWidget.builder(label("Wyrzucanie do kosza", useTrash), b -> {
+                useTrash = !useTrash;
+                b.setMessage(label("Wyrzucanie do kosza", useTrash));
+            }).dimensions(x, y + 26, 160, 20).build());
+            addDrawableChild(ButtonWidget.builder(Text.literal("Zamknij"), b -> close())
+                    .dimensions(x, y + 52, 160, 20).build());
+        }
+ 
+        private Text label(String name, boolean on) {
+            return Text.literal(name + ": " + (on ? "ON" : "OFF"));
+        }
+ 
+        @Override
+        public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+            int cx = width / 2, cy = height / 2;
+            context.fill(cx - 95, cy - 60, cx + 95, cy + 52, 0xE0402030);
+            context.fill(cx - 95, cy - 60, cx + 95, cy - 58, 0xFFFF9EC4);
+        }
+ 
+        @Override
+        public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+            super.render(context, mouseX, mouseY, delta);
+            context.drawCenteredTextWithShadow(textRenderer, title, width / 2, height / 2 - 49, 0xFFC0D8);
+        }
+ 
+        @Override
+        public boolean shouldPause() {
+            return false;
+        }
+    }
 }
+ 
