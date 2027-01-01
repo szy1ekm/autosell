@@ -30,6 +30,11 @@ public class AutoSklep implements ClientModInitializer {
     private static final List<Item> ORES = List.of(Items.RAW_GOLD, Items.RAW_IRON, Items.DIAMOND,
             Items.LAPIS_LAZULI, Items.REDSTONE, Items.COAL, Items.RAW_COPPER);
  
+    // te bloki lecą do kosza także z hotbara
+    private static final Set<Item> JUNK = Set.of(Items.STONE, Items.COBBLESTONE, Items.DEEPSLATE,
+            Items.COBBLED_DEEPSLATE, Items.ANDESITE, Items.DIORITE, Items.GRANITE, Items.TUFF,
+            Items.DIRT, Items.GRAVEL);
+ 
     private enum State { IDLE, STOPPED, SHOP, SELL, TRASH }
  
     private State state = State.IDLE;
@@ -54,7 +59,7 @@ public class AutoSklep implements ClientModInitializer {
         KeyBinding menu = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "MEDUZA sell menu", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_P, "AutoSklep"));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            if (mc.player == null) { enabled = false; state = State.IDLE; return; }
+            if (mc.player == null) { state = State.IDLE; wait = 100; return; }
             while (key.wasPressed()) {
                 enabled = !enabled;
                 state = State.IDLE;
@@ -87,7 +92,7 @@ public class AutoSklep implements ClientModInitializer {
             if (mc.currentScreen == null) command(mc, "sklep", State.SHOP);
             return;
         }
-        if (++age > TIMEOUT) { stop(mc, "brak oczekiwanego okna, wyłączam"); return; }
+        if (++age > TIMEOUT) { retry(mc, "brak oczekiwanego okna"); return; }
         if (!(mc.currentScreen instanceof HandledScreen<?> screen)) return;
         String title = screen.getTitle().getString().toLowerCase(Locale.ROOT);
  
@@ -115,16 +120,16 @@ public class AutoSklep implements ClientModInitializer {
                 }
             }
             mc.player.closeHandledScreen();
-            if (mc.player.getInventory().main.subList(9, 36).stream().anyMatch(this::isTrash) && useTrash) {
+            if (useTrash && hasTrash(mc)) {
                 command(mc, "kosz", State.TRASH);
+                wait = 100; // 5 s zanim zacznie wrzucać do kosza
             } else {
                 finish(mc);
             }
         } else if (state == State.TRASH && !title.contains("sklep")) {
             for (Slot s : screen.getScreenHandler().slots) {
-                // tylko główne eq (bez hotbara, zbroi i drugiej ręki)
-                if (s.inventory == mc.player.getInventory() && s.getIndex() >= 9 && s.getIndex() < 36
-                        && isTrash(s.getStack())) {
+                // główne eq, a z hotbara tylko bloki z JUNK
+                if (s.inventory == mc.player.getInventory() && canDump(s.getIndex(), s.getStack())) {
                     click(mc, s, 0, SlotActionType.QUICK_MOVE);
                     age = 0;
                     wait = 2;
@@ -144,6 +149,17 @@ public class AutoSklep implements ClientModInitializer {
         if (lore != null && !lore.lines().isEmpty()) return false;
         if (s.getItem() instanceof BlockItem b && b.getBlock() instanceof ShulkerBoxBlock) return false;
         return !keep.contains(Registries.ITEM.getId(s.getItem()).toString());
+    }
+ 
+    private boolean canDump(int index, ItemStack s) {
+        return index < 36 && isTrash(s) && (index >= 9 || JUNK.contains(s.getItem()));
+    }
+ 
+    private boolean hasTrash(MinecraftClient mc) {
+        for (int i = 0; i < 36; i++) {
+            if (canDump(i, mc.player.getInventory().main.get(i))) return true;
+        }
+        return false;
     }
  
     private boolean isFull(MinecraftClient mc) {
@@ -166,7 +182,7 @@ public class AutoSklep implements ClientModInitializer {
         state = State.IDLE;
         wait = 40;
         if (isFull(mc)) {
-            stop(mc, "eq nadal pełne, wyłączam");
+            retry(mc, "eq nadal pełne");
         } else if (!resumeCommand.isBlank()) {
             send(mc, resumeCommand);
         }
@@ -178,10 +194,11 @@ public class AutoSklep implements ClientModInitializer {
         else mc.player.networkHandler.sendChatMessage(text);
     }
  
-    private void stop(MinecraftClient mc, String why) {
-        enabled = false;
+    private void retry(MinecraftClient mc, String why) {
+        if (mc.currentScreen instanceof HandledScreen<?>) mc.player.closeHandledScreen();
         state = State.IDLE;
-        say(mc, why);
+        wait = 200; // 10 s przerwy
+        say(mc, why + ", spróbuję ponownie za 10 s");
     }
  
     private void say(MinecraftClient mc, String msg) {
